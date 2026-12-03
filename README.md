@@ -140,11 +140,33 @@ Users are rate-limited to prevent spam (10 second cooldown by default):
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `OPENROUTER_API_KEY` | _(required)_ | Your OpenRouter API key |
+| `OPENROUTER_API_KEY` | _(required for OpenRouter)_ | Key for OpenRouter chat, summaries, and haiku |
+| `CHAT_PROVIDER` | `openrouter` | Chat backend: `openrouter` or `cloudflare` |
+| `CLOUDFLARE_AI_URL` | _(required for Cloudflare)_ | HTTPS Worker origin, without `/v1/chat` |
+| `CLOUDFLARE_AI_TOKEN` | _(required for Cloudflare)_ | Application bearer token, not an account API token |
 | `PORT` | `3042` | Gateway HTTP port |
 | `MODEL` | `google/gemini-3-flash-preview` | OpenRouter model ID |
 | `REPO_URL` | _(optional)_ | GitHub repo URL for OpenRouter attribution |
 | `DEBUG_LOG_REQUESTS` | `false` | Log full message arrays sent to OpenRouter (for debugging context) |
+
+To try the deployed Cloudflare Worker, set `CHAT_PROVIDER=cloudflare` and its URL
+and application token in the gateway's private `.env`, then restart the gateway.
+Keep the OpenRouter key configured for `!summary` and `!haiku`; without it those
+two endpoints return 503. Other commands and local vector memory stay in the
+gateway. Eggdrop's asynchronous localhost interface does not change.
+
+Cloudflare chat uses the Worker's server-owned `SYSTEM_PROMPT` secret.
+The gateway's `system-prompt.txt`, bot-name substitution, and private
+local prompt additions apply only to OpenRouter chat; they are not forwarded to
+the Worker. Use `cloudflare/scripts/prepare-secrets.mjs` with the production
+prompt directory and nickname to prepare the matching Worker secret before
+switching the production bot. Context is capped to the Worker's message,
+character, and UTF-8 payload limits, with the latest user turn retained.
+
+Set `CHAT_PROVIDER=openrouter` and restart to switch chat back. Cloudflare errors
+do not trigger automatic OpenRouter fallback. Cloudflare chat currently has no
+shared daily budget or persistent cloud memory; it uses bounded context retrieved
+from the gateway's existing local memory.
 
 **Vector Memory Configuration:**
 
