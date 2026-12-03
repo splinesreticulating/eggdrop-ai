@@ -3,6 +3,9 @@ import { randomUUID } from 'node:crypto';
 export interface ContextMessage { role: string; content: string }
 export interface CloudflareConfig { url: string; token: string }
 
+// The Worker clamps output to this too: a per-reply budget guard for the Workers AI free tier.
+export const CLOUDFLARE_MAX_OUTPUT_TOKENS = 300;
+
 export class CloudflareError extends Error {
   status: number;
   constructor(status: number, message: string) { super(message); this.status = status; }
@@ -30,7 +33,7 @@ export function cloudflareRequest(messages: ContextMessage[], maxTokens: number)
   }
   const selected: ContextMessage[] = [];
   const body = { request_id: randomUUID(), profile: 'channel-companion', messages: selected,
-    max_output_tokens: Math.max(1, Math.min(300, Math.floor(maxTokens))) };
+    max_output_tokens: Math.max(1, Math.min(CLOUDFLARE_MAX_OUTPUT_TOKENS, Math.floor(maxTokens))) };
   let chars = 0;
   for (let i = messages.length - 1; i >= 0 && selected.length < 16; i--) {
     const m = messages[i];
@@ -50,11 +53,11 @@ export function cloudflareRequest(messages: ContextMessage[], maxTokens: number)
 }
 
 export async function cloudflareChat(config: CloudflareConfig, messages: ContextMessage[], maxTokens: number,
-  fetcher: typeof fetch = fetch): Promise<string> {
+  timeoutMs: number, fetcher: typeof fetch = fetch): Promise<string> {
   const body = cloudflareRequest(messages, maxTokens);
   try {
     const response = await fetcher(config.url, {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(90_000),
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
       headers: { Authorization: `Bearer ${config.token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
@@ -87,7 +90,7 @@ export async function cloudflareChat(config: CloudflareConfig, messages: Context
         !('reply' in data) || typeof data.reply !== 'string' || !data.reply.trim()) {
       throw new CloudflareError(502, 'Empty response from LLM');
     }
-    const reply = data.reply.replace(/[^\x20-\x7e]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 380);
+    const reply = data.reply.replace(/[^\x20-\x7e]/g, ' ').replace(/\s+/g, ' ').trim();
     if (!reply) throw new CloudflareError(502, 'Empty response from LLM');
     return reply;
   } catch (error) {

@@ -39,7 +39,7 @@ test('respects message, total character and serialized UTF-8 byte budgets', () =
 
 test('authenticates one request, refuses redirects, validates correlation and sanitizes reply', async () => {
   let calls = 0;
-  const reply = await cloudflareChat(config, [current], 100, async (url, options) => {
+  const reply = await cloudflareChat(config, [current], 100, 90_000, async (url, options) => {
     calls++;
     assert.equal(url, config.url);
     assert.equal(options?.redirect, 'error');
@@ -56,16 +56,16 @@ test('masks upstream errors and malformed replies without retries', async () => 
   for (const response of [new Response('private details', { status: 401 }), new Response('not JSON'),
     Response.json({ request_id: 'wrong', reply: 'Hi' })]) {
     let calls = 0;
-    await assert.rejects(cloudflareChat(config, [current], 100, async () => { calls++; return response; }),
+    await assert.rejects(cloudflareChat(config, [current], 100, 90_000, async () => { calls++; return response; }),
       (error: unknown) => error instanceof CloudflareError && error.status === 502 && !error.message.includes('private'));
     assert.equal(calls, 1);
   }
 });
 
 test('oversized upstream responses and timeouts map to plain gateway errors', async () => {
-  await assert.rejects(cloudflareChat(config, [current], 100, async () => new Response('x'.repeat(50001))),
+  await assert.rejects(cloudflareChat(config, [current], 100, 90_000, async () => new Response('x'.repeat(50001))),
     (error: unknown) => error instanceof CloudflareError && error.status === 502);
-  await assert.rejects(cloudflareChat(config, [current], 100, async () => {
+  await assert.rejects(cloudflareChat(config, [current], 100, 90_000, async () => {
     throw new DOMException('private timeout details', 'TimeoutError');
   }), (error: unknown) => error instanceof CloudflareError && error.status === 504 && error.message === 'LLM service timeout');
 });

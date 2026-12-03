@@ -89,6 +89,25 @@ function validate(value: unknown): { request_id: string; messages: Message[]; ma
   return { request_id: value.request_id, messages, max_tokens: Math.min(limit, 300) };
 }
 
+// IRC output must be ASCII. Transliterate what we can (cafe with an accent -> cafe, smart quotes,
+// dashes) before replacing the rest, so words aren't broken by stray spaces.
+function toAscii(text: string): string {
+  return text.normalize('NFKD').replace(/[̀-ͯ]/g, '')
+    .replace(/[‘’‚′]/g, "'").replace(/[“”„″]/g, '"')
+    .replace(/[‐-―−]/g, '-').replace(/…/g, '...')
+    .replace(/[^\x20-\x7e]/g, ' ');
+}
+
+// Fit one IRC line: end at a sentence if one ends past halfway, else at a word, never mid-word.
+function clip(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max);
+  const sentence = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('! '), cut.lastIndexOf('? '));
+  if (sentence > max / 2) return cut.slice(0, sentence + 1);
+  const space = cut.lastIndexOf(' ', max - 3);
+  return `${(space > 0 ? cut.slice(0, space) : cut.slice(0, max - 3)).trimEnd()}...`;
+}
+
 // The model returns OpenAI-compatible choices; do not expose reasoning_content.
 // Qwen3 often prefixes even /no_think replies with an empty <think></think> block: drop that,
 // but reject any remaining reasoning (non-empty or unterminated) rather than leak it to IRC.
@@ -98,7 +117,7 @@ function replyFrom(result: unknown): { reply: string; usage: Record<string, numb
   const raw = object(first) && object(first.message) ? first.message.content : undefined;
   const content = typeof raw === 'string' ? raw.replace(/^\s*<think>\s*<\/think>/i, '') : undefined;
   if (typeof content !== 'string' || /<\/?think>/i.test(content)) throw new RequestError(502, 'invalid_model_response');
-  const reply = content.replace(/[^\x20-\x7e]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 380);
+  const reply = clip(toAscii(content).replace(/\s+/g, ' ').trim(), 380);
   if (!reply) throw new RequestError(502, 'empty_reply');
   const usage: Record<string, number> = { inference_calls: 1 };
   if (object(result.usage)) {

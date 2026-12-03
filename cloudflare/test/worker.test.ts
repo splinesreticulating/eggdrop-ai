@@ -94,9 +94,18 @@ test('clips output, removes controls and non-ASCII, excludes reasoning', async (
     content: '\x01Hi — there\n' + 'x'.repeat(500), reasoning_content: 'private thought',
   } }] });
   const data = await (await worker.fetch(request(), env)).json();
-  assert.equal(data.reply.length, 380);
+  assert.ok(data.reply.length <= 380);
   assert.match(data.reply, /^[\x20-\x7e]+$/);
   assert.ok(!JSON.stringify(data).includes('private thought'));
+});
+
+test('transliterates to ASCII and clips long replies at a word boundary', async () => {
+  const { env } = setup({ choices: [{ message: {
+    content: '“Café” isn’t naïve — ' + 'word '.repeat(100),
+  } }] });
+  const { reply } = await (await worker.fetch(request(), env)).json();
+  assert.ok(reply.startsWith('"Cafe" isn\'t naive - word'));
+  assert.ok(reply.length <= 380 && reply.endsWith('word...'));
 });
 
 test('rejects empty or reasoning-only results', async () => {

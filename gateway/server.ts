@@ -5,7 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import Database from 'better-sqlite3';
 import { VectorMemory } from './memory';
-import { cloudflareChat, cloudflareConfig, CloudflareError } from './cloudflare-provider';
+import { cloudflareChat, cloudflareConfig, CloudflareError, CLOUDFLARE_MAX_OUTPUT_TOKENS } from './cloudflare-provider';
 
 dotenv.config();
 
@@ -61,6 +61,9 @@ const MAX_TOKENS = 300;
 const SUMMARY_MAX_TOKENS = 150;
 const SUMMARY_MAX_CHARS = 380; // one IRC line (512-byte limit incl. PRIVMSG overhead)
 const HAIKU_MAX_TOKENS = 100;
+if (cloudflare && MAX_TOKENS > CLOUDFLARE_MAX_OUTPUT_TOKENS) {
+  console.warn(`MAX_TOKENS ${MAX_TOKENS} exceeds the Cloudflare provider cap; replies are limited to ${CLOUDFLARE_MAX_OUTPUT_TOKENS} tokens`);
+}
 const TEMPERATURE = 1.2;
 const TOP_P = 1.0;
 const FREQUENCY_PENALTY = 0.8;
@@ -428,7 +431,7 @@ app.post('/chat', async (req: Request, res: Response) => {
     };
 
     if (cloudflare) {
-      try { return sendReply(await cloudflareChat(cloudflare, messages, MAX_TOKENS)); }
+      try { return sendReply(await cloudflareChat(cloudflare, messages, MAX_TOKENS, API_TIMEOUT_MS)); }
       catch (error) {
         if (error instanceof CloudflareError) {
           console.error(`Cloudflare chat failed: ${error.status} ${error.message}`);
