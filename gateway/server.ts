@@ -5,6 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import Database from 'better-sqlite3';
 import { VectorMemory } from './memory';
+import { cloudflareChat, cloudflareConfig, CloudflareError } from './cloudflare-provider';
 
 dotenv.config();
 
@@ -16,9 +17,22 @@ const MODEL = process.env.MODEL || 'qwen/qwen3-4b:free';
 const REPO_URL = process.env.REPO_URL || 'https://github.com/splinesreticulating/eggdrop-ai';
 const BOT_NAME = process.env.BOT_NAME || 'bot';
 const DEBUG_LOG_REQUESTS = process.env.DEBUG_LOG_REQUESTS === 'true';
+const CHAT_PROVIDER = process.env.CHAT_PROVIDER || 'openrouter';
+if (!['openrouter', 'cloudflare'].includes(CHAT_PROVIDER)) {
+  console.error('ERROR: CHAT_PROVIDER must be openrouter or cloudflare');
+  process.exit(1);
+}
+let cloudflare: ReturnType<typeof cloudflareConfig> | undefined;
+if (CHAT_PROVIDER === 'cloudflare') {
+  try { cloudflare = cloudflareConfig(process.env); }
+  catch (error) {
+    console.error(error instanceof Error ? error.message : 'Invalid Cloudflare configuration');
+    process.exit(1);
+  }
+}
 
 // Validate required configuration on startup
-if (!OPENROUTER_API_KEY) {
+if (CHAT_PROVIDER === 'openrouter' && !OPENROUTER_API_KEY) {
   console.error('ERROR: OPENROUTER_API_KEY environment variable is not set');
   console.error('Get your API key from: https://openrouter.ai/keys');
   process.exit(1);
@@ -188,6 +202,7 @@ function truncateToSentence(text: string, maxChars: number): string {
 
 // Summary endpoint (time-based retrieval, no semantic search)
 app.post('/summary', async (req: Request, res: Response) => {
+  if (!OPENROUTER_API_KEY) return res.status(503).send('Summary provider is not configured');
   try {
     const { channel, hours } = req.body as { channel: string; hours: number };
 
@@ -274,6 +289,7 @@ app.post('/summary', async (req: Request, res: Response) => {
 
 // Haiku endpoint (time-based; distills recent channel activity into a 5-7-5 haiku)
 app.post('/haiku', async (req: Request, res: Response) => {
+  if (!OPENROUTER_API_KEY) return res.status(503).send('Haiku provider is not configured');
   try {
     const { channel, hours } = req.body as { channel: string; hours?: number };
 
@@ -402,6 +418,26 @@ app.post('/chat', async (req: Request, res: Response) => {
       messages.push({ role: 'user', content: `${chatReq.user}: ${trimmedMessage}` });
     }
 
+    const sendReply = (reply: string) => {
+      const cleanedReply = reply.replace(/^[a-zA-Z0-9_\-]+:\s*/, '').trim();
+      console.log(`  → Reply: ${sanitizeForLog(cleanedReply)}`);
+      memory.addMessage(chatReq.channel, 'assistant', cleanedReply, 'assistant').catch(err => {
+        console.error('Failed to store assistant message:', err);
+      });
+      return res.type('text/plain').send(cleanedReply);
+    };
+
+    if (cloudflare) {
+      try { return sendReply(await cloudflareChat(cloudflare, messages, MAX_TOKENS)); }
+      catch (error) {
+        if (error instanceof CloudflareError) {
+          console.error(`Cloudflare chat failed: ${error.status} ${error.message}`);
+          return res.status(error.status).send(error.message);
+        }
+        throw error;
+      }
+    }
+
     // Debug logging: log full request if enabled
     if (DEBUG_LOG_REQUESTS) {
       console.log('[DEBUG] Full request to OpenRouter:');
@@ -456,18 +492,7 @@ app.post('/chat', async (req: Request, res: Response) => {
         console.log(`  → Tokens: ${data.usage.total_tokens} (prompt: ${data.usage.prompt_tokens}, completion: ${data.usage.completion_tokens})`);
       }
 
-      // Strip any username prefix from the reply
-      // (LLM sometimes mimics the "user: message" format incorrectly)
-      const cleanedReply = reply.replace(/^[a-zA-Z0-9_\-]+:\s*/, '').trim();
-
-      console.log(`  → Reply: ${sanitizeForLog(cleanedReply)}`);
-
-      // Store assistant response in vector memory (async, doesn't block)
-      memory.addMessage(chatReq.channel, 'assistant', cleanedReply, 'assistant').catch(err => {
-        console.error('Failed to store assistant message:', err);
-      });
-
-      res.type('text/plain').send(cleanedReply);
+      sendReply(reply);
 
     } catch (fetchError: unknown) {
       clearTimeout(timeoutId);
@@ -492,7 +517,7 @@ app.post('/chat', async (req: Request, res: Response) => {
 
     app.listen(PORT, '127.0.0.1', () => {
       console.log(`Eggdrop AI gateway listening on 127.0.0.1:${PORT}`);
-      console.log(`Model: ${MODEL}`);
+      console.log(`Chat provider: ${CHAT_PROVIDER}${CHAT_PROVIDER === 'openrouter' ? ` (${MODEL})` : ''}`);
       if (memory.isReady()) {
         const stats = memory.getStats();
         console.log(`Vector memory: ${stats.totalMessages} messages stored`);

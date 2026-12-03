@@ -33,3 +33,9 @@ gateway/extensions/
 # Temporary files
 *.backup
 *.patch
+
+# Cloudflare local state and secrets
+.dev.vars
+.dev.vars.*
+.cloudflare/
+.wrangler/
